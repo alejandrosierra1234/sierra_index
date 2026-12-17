@@ -289,6 +289,33 @@ function install(api) {
       await open(id);return true;
     }finally{if(panel){panel.inert=wasInert||false;panel.removeAttribute('aria-busy');}if(!active()&&indicator?.isConnected)indicator.textContent='Guardado en este navegador · pendiente de subir al equipo';}
   }
+  let duplicating=false;
+  async function duplicateCurrent() {
+    if(duplicating)return false;
+    if(!editable()||!api.canWrite?.())throw Error('No tienes permiso para duplicar este comunicado.');
+    if(api.current()?.lifecycle==='trashed')throw Error('Restaura el comunicado antes de duplicarlo.');
+    duplicating=true;
+    const current=session,panel=document.querySelector('.memo-customizer'),wasInert=panel?.inert;
+    if(panel){panel.inert=true;panel.setAttribute('aria-busy','true');}
+    try {
+      capture();
+      await current.transport.sync();
+      for(let attempt=0;session===current&&current.transport.dirty&&!current.transport.failures&&attempt<2;attempt++)await current.transport.sync();
+      if(session!==current||!editable()||current.transport.dirty||current.transport.failures)throw Error('Espera a que se guarden los cambios antes de duplicar.');
+      const draft=await prepareCloud(api.duplicateDraft(read()));
+      if(session!==current||!editable())throw Error('El documento o la sesión cambió. Vuelve a intentar.');
+      api.validate(draft);
+      const snapshot=encodeDraft(draft),catalog=catalogOf(draft);
+      if(snapshot.length>16777216)throw Error('El comunicado supera el límite seguro para duplicarlo.');
+      const id=await rpc('communication_create',{p_source:draft.id,p_title:catalog.title,p_kind:catalog.kind,p_snapshot:toBase64(snapshot),p_metadata:catalog.metadata});
+      if(session!==current)return true;
+      await open(id);
+      return true;
+    } finally {
+      duplicating=false;
+      if(panel){panel.inert=wasInert||false;panel.removeAttribute('aria-busy');}
+    }
+  }
   async function share() {
     if(sharing)return;
     sharing=true;
@@ -405,6 +432,12 @@ function install(api) {
     const add=(text,action,primary=false)=>{const button=document.createElement('button');button.type='button';button.className=primary?'btn btn-primary':'btn btn-secondary';button.textContent=text;button.onclick=action;actions.append(button);return button;};
     add('Abrir y editar',async event=>{event.currentTarget.disabled=true;try{await open(record.id);el.close();}catch(error){event.currentTarget.disabled=false;message(el,error.message||'No se pudo abrir el comunicado.',true);}},true);
     if(editable){
+      if(lifecycle!=='trashed'&&api.canWrite?.())add('Duplicar como borrador',async event=>{
+        const button=event.currentTarget;button.disabled=true;
+        try{await open(record.id);if(await duplicateCurrent())el.close();}
+        catch(error){if(el.isConnected)message(el,error.message||'No se pudo duplicar el comunicado.',true);else message(dialog('Duplicar comunicado'),error.message||'No se pudo duplicar el comunicado.',true);}
+        finally{button.disabled=false;}
+      });
       if(lifecycle==='active')add('Archivar',event=>updateSharedLifecycle(record,'archive',event.currentTarget));
       if(lifecycle==='archived')add('Desarchivar',event=>updateSharedLifecycle(record,'active',event.currentTarget));
       if(lifecycle!=='trashed')add('Mover a papelera',event=>updateSharedLifecycle(record,'trash',event.currentTarget));
@@ -616,7 +649,7 @@ function install(api) {
   // Do not stop the transport on pagehide: bfcache restores the same session.
   window.addEventListener('pagehide',()=>{if(active()){capture();session.transport.sync().catch(()=>{});}});
   window.addEventListener('pageshow',()=>{if(active())session.transport.sync().catch(()=>{});});
-  return {active,editable,stop,capture,rendered,homeRendered,share,library,publishCurrent,
+  return {active,editable,stop,capture,rendered,homeRendered,share,library,publishCurrent,duplicateCurrent,
     prepareImage:async source=>{
       const current=session;
       if(!editable())throw Error('No tienes permiso para editar este comunicado.');

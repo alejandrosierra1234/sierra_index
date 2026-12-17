@@ -24913,6 +24913,39 @@ ${err.toString()}`);
         if (!active() && indicator?.isConnected) indicator.textContent = "Guardado en este navegador \xB7 pendiente de subir al equipo";
       }
     }
+    let duplicating = false;
+    async function duplicateCurrent() {
+      if (duplicating) return false;
+      if (!editable() || !api.canWrite?.()) throw Error("No tienes permiso para duplicar este comunicado.");
+      if (api.current()?.lifecycle === "trashed") throw Error("Restaura el comunicado antes de duplicarlo.");
+      duplicating = true;
+      const current = session, panel = document.querySelector(".memo-customizer"), wasInert = panel?.inert;
+      if (panel) {
+        panel.inert = true;
+        panel.setAttribute("aria-busy", "true");
+      }
+      try {
+        capture();
+        await current.transport.sync();
+        for (let attempt = 0; session === current && current.transport.dirty && !current.transport.failures && attempt < 2; attempt++) await current.transport.sync();
+        if (session !== current || !editable() || current.transport.dirty || current.transport.failures) throw Error("Espera a que se guarden los cambios antes de duplicar.");
+        const draft = await prepareCloud(api.duplicateDraft(read()));
+        if (session !== current || !editable()) throw Error("El documento o la sesi\xF3n cambi\xF3. Vuelve a intentar.");
+        api.validate(draft);
+        const snapshot2 = encodeDraft(draft), catalog = catalogOf(draft);
+        if (snapshot2.length > 16777216) throw Error("El comunicado supera el l\xEDmite seguro para duplicarlo.");
+        const id2 = await rpc("communication_create", { p_source: draft.id, p_title: catalog.title, p_kind: catalog.kind, p_snapshot: toBase642(snapshot2), p_metadata: catalog.metadata });
+        if (session !== current) return true;
+        await open(id2);
+        return true;
+      } finally {
+        duplicating = false;
+        if (panel) {
+          panel.inert = wasInert || false;
+          panel.removeAttribute("aria-busy");
+        }
+      }
+    }
     async function share() {
       if (sharing) return;
       sharing = true;
@@ -25188,6 +25221,19 @@ ${err.toString()}`);
         }
       }, true);
       if (editable2) {
+        if (lifecycle !== "trashed" && api.canWrite?.()) add("Duplicar como borrador", async (event) => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            await open(record.id);
+            if (await duplicateCurrent()) el.close();
+          } catch (error) {
+            if (el.isConnected) message(el, error.message || "No se pudo duplicar el comunicado.", true);
+            else message(dialog("Duplicar comunicado"), error.message || "No se pudo duplicar el comunicado.", true);
+          } finally {
+            button.disabled = false;
+          }
+        });
         if (lifecycle === "active") add("Archivar", (event) => updateSharedLifecycle(record, "archive", event.currentTarget));
         if (lifecycle === "archived") add("Desarchivar", (event) => updateSharedLifecycle(record, "active", event.currentTarget));
         if (lifecycle !== "trashed") add("Mover a papelera", (event) => updateSharedLifecycle(record, "trash", event.currentTarget));
@@ -25641,6 +25687,7 @@ ${err.toString()}`);
       share,
       library,
       publishCurrent,
+      duplicateCurrent,
       prepareImage: async (source) => {
         const current = session;
         if (!editable()) throw Error("No tienes permiso para editar este comunicado.");

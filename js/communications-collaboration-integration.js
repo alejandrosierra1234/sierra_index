@@ -71,7 +71,7 @@
     current:function(value){if(arguments.length)_commsCurrent=value;return _commsCurrent;},
     localDrafts:()=>_commsDrafts,
     canWrite:()=>can('write','communications'),
-    prepareCloud,prepareAsset,
+    prepareCloud,prepareAsset,duplicateDraft:commsDuplicateDraft,
     persistLocal:()=>originals.commsPersist(),
     render:()=>renderCommunicationEditor(),preview:()=>renderMemoPreview(),previewHtml:d=>memoPageHtml(d,true),
     richHtml:b=>commsRichHtml(b),noticeHtml:d=>noticeMessageHtml(d),icon:siIcon,validate,select,clearSelectors:()=>selectors.clear(),
@@ -145,8 +145,13 @@
   };
   const duplicateLocal=commsDuplicate;
   commsDuplicate=async function(...args){
+    if(collab.active()){
+      commsCloseMenu();
+      if(args[0]!==_commsCurrent?.id)return false;
+      try{return await collab.duplicateCurrent();}catch(error){toast(error.message||'No se pudo duplicar el comunicado. El original se conserva.');return false;}
+    }
     const result=duplicateLocal(...args);
-    if(_commsCurrent&&!collab.active())try{await collab.publishCurrent();}catch(error){toast(error.message||'La copia se guardó localmente, pero todavía no está disponible para el equipo.');}
+    if(result&&_commsCurrent&&!collab.active())try{await collab.publishCurrent();}catch(error){toast(error.message||'La copia se guardó localmente, pero todavía no está disponible para el equipo.');}
     return result;
   };
 })();
